@@ -13,7 +13,7 @@ WITH_GAME = sys.argv[1] == '1'
 HERE = Path(sys.argv[2])
 # Set any RUN_* option to False to skip that app entirely.
 RUN_BABALLONIA = False #True
-RUN_VRCFACETRACKING = False
+RUN_VRCFACETRACKING = True
 RUN_VRCVIDEOCACHER = False
 APP_BABALLONIA = '4091970'
 APP_VRCFACETRACKING = '3329480'
@@ -26,6 +26,11 @@ SUPERVISED = tuple(app for enabled, app in (
 USE_STEAM_FOR_VRCVIDEOCACHER = False  # False launches the system command below instead.
 VRCVIDEOCACHER_APP = APP_VRCVIDEOCACHER
 VRCVIDEOCACHER_COMMAND = 'VRCVideoCacher'
+# WayVR is a non-Steam shortcut; launched once via steam://rungameid/<ID>
+# after SteamVR (vrserver) is detected, plus WAYVR_DELAY seconds.
+RUN_WAYVR = True
+WAYVR_GAME_ID = '13875057360621273088'
+WAYVR_DELAY = 2
 GAME = '438100'  # VRChat
 POLL = 5
 GRACE = 180
@@ -126,6 +131,31 @@ def launch(app):
         log(('System command launch error: ' if system_command else 'Steam launch error: ') + str(exc), 'ERROR')
     return time.monotonic()
 
+def process_running(comm):
+    """True if a same-UID process with this exact name (like pgrep -x) exists."""
+    for entry in os.scandir('/proc'):
+        if not entry.name.isdigit():
+            continue
+        try:
+            if os.stat(entry.path).st_uid != os.getuid():
+                continue
+            if Path(entry.path, 'comm').read_text().strip() == comm:
+                return True
+        except OSError:
+            pass
+    return False
+
+def launch_wayvr():
+    command = ['steam', 'steam://rungameid/' + WAYVR_GAME_ID]
+    log('Launching WayVR: $ %s' % ' '.join(command), 'CMD')
+    try:
+        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        log('WayVR launch command started (PID %d)' % proc.pid, 'OK')
+    except OSError as exc:
+        log('WayVR launch error: ' + str(exc), 'ERROR')
+
 def open_clock(pidfile):
     wrapper = str(HERE / 'clock-tui.sh')
     launchers = [
@@ -187,6 +217,8 @@ previous = initial
 owned_game = False
 game_seen = False
 game_end = None
+wayvr_pending = RUN_WAYVR
+steamvr_since = None
 with tempfile.TemporaryDirectory(prefix='vrchat-session-') as tmp:
     clockfile = str(Path(tmp) / 'clock.pid')
     open_clock(clockfile)
@@ -209,8 +241,23 @@ with tempfile.TemporaryDirectory(prefix='vrchat-session-') as tmp:
         else:
             log('VRChat launch disabled; this script will never start ' + name(GAME) + '.', 'DEBUG')
         log('Monitoring every %d seconds. Ctrl+C closes identified session-owned processes.' % POLL)
+        if wayvr_pending:
+            log('WayVR will launch %ds after SteamVR (vrserver) is detected.' % WAYVR_DELAY)
         while not stopping:
             now = time.monotonic()
+            while wayvr_pending and not stopping:
+                if not process_running('vrserver'):
+                    steamvr_since = None
+                    break
+                if steamvr_since is None:
+                    steamvr_since = time.monotonic()
+                    log('SteamVR detected; launching WayVR in %ds.' % WAYVR_DELAY)
+                remaining = WAYVR_DELAY - (time.monotonic() - steamvr_since)
+                if remaining > 0:
+                    time.sleep(remaining)
+                    continue
+                launch_wayvr()
+                wayvr_pending = False
             active = process_info()
             for key, app in active.items():
                 if key in previous:
