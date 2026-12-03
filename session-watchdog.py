@@ -11,38 +11,83 @@ from pathlib import Path
 
 WITH_GAME = sys.argv[1] == '1'
 HERE = Path(sys.argv[2])
+
+def load_env(path):
+    """Parse simple KEY=VALUE lines; real environment variables take precedence."""
+    values = {}
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return values
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        key = key.strip()
+        if key.startswith('export '):
+            key = key[7:].strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+            value = value[1:-1]
+        else:
+            value = value.split(' #', 1)[0].strip()
+        values[key] = value
+    return values
+
+ENV = load_env(HERE / '.env')
+
+def setting(key, default):
+    value = os.environ.get(key, ENV.get(key))
+    if value is None or value == '':
+        return default
+    if isinstance(default, bool):
+        if value.lower() in ('1', 'true', 'yes', 'on'):
+            return True
+        if value.lower() in ('0', 'false', 'no', 'off'):
+            return False
+        sys.exit('Invalid boolean for %s: %r' % (key, value))
+    if isinstance(default, int):
+        try:
+            return int(value)
+        except ValueError:
+            sys.exit('Invalid integer for %s: %r' % (key, value))
+    return value
+
+# All settings below can be overridden in .env (see .env.dist).
 # Set any RUN_* option to False to skip that app entirely.
-RUN_BABALLONIA = False #True
-RUN_VRCFACETRACKING = True
-RUN_VRCVIDEOCACHER = False
-APP_BABALLONIA = '4091970'
-APP_VRCFACETRACKING = '3329480'
-APP_VRCVIDEOCACHER = '4296960'
+RUN_BABALLONIA = setting('RUN_BABALLONIA', False)
+RUN_VRCFACETRACKING = setting('RUN_VRCFACETRACKING', True)
+RUN_VRCVIDEOCACHER = setting('RUN_VRCVIDEOCACHER', False)
+APP_BABALLONIA = setting('APP_BABALLONIA', '4091970')
+APP_VRCFACETRACKING = setting('APP_VRCFACETRACKING', '3329480')
+APP_VRCVIDEOCACHER = setting('APP_VRCVIDEOCACHER', '4296960')
 SUPERVISED = tuple(app for enabled, app in (
     (RUN_BABALLONIA, APP_BABALLONIA),
     (RUN_VRCFACETRACKING, APP_VRCFACETRACKING),
     (RUN_VRCVIDEOCACHER, APP_VRCVIDEOCACHER),
 ) if enabled)
-USE_STEAM_FOR_VRCVIDEOCACHER = False  # False launches the system command below instead.
+# False launches the system command below instead.
+USE_STEAM_FOR_VRCVIDEOCACHER = setting('USE_STEAM_FOR_VRCVIDEOCACHER', False)
 VRCVIDEOCACHER_APP = APP_VRCVIDEOCACHER
-VRCVIDEOCACHER_COMMAND = 'VRCVideoCacher'
+VRCVIDEOCACHER_COMMAND = setting('VRCVIDEOCACHER_COMMAND', 'VRCVideoCacher')
 # WayVR is a non-Steam shortcut; launched once via steam://rungameid/<ID>
 # after SteamVR (vrserver) is detected, plus WAYVR_DELAY seconds.
-RUN_WAYVR = True
-WAYVR_GAME_ID = '13875057360621273088'
-WAYVR_DELAY = 2
-GAME = '438100'  # VRChat
-POLL = 5
-GRACE = 180
-COOLDOWN = 60
-WAIT_GAME = 300
+RUN_WAYVR = setting('RUN_WAYVR', True)
+WAYVR_GAME_ID = setting('WAYVR_GAME_ID', '13875057360621273088')
+WAYVR_DELAY = setting('WAYVR_DELAY', 2)
+GAME = setting('GAME', '438100')  # VRChat
+POLL = setting('POLL', 5)
+GRACE = setting('GRACE', 180)
+COOLDOWN = setting('COOLDOWN', 60)
+WAIT_GAME = setting('WAIT_GAME', 300)
 stopping = False
 launched = set()
 
 COLOR = sys.stdout.isatty()
 LEVELS = {'INFO': '36', 'OK': '32', 'WARN': '33', 'ERROR': '31', 'DEBUG': '35', 'CMD': '34'}
 NAMES = {APP_BABALLONIA: 'Baballonia', APP_VRCFACETRACKING: 'VRCFaceTracking',
-         APP_VRCVIDEOCACHER: 'VRCVideoCacher', '438100': 'VRChat'}
+         APP_VRCVIDEOCACHER: 'VRCVideoCacher', GAME: 'VRChat'}
 
 def name(app):
     return '%s (%s)' % (app, NAMES.get(app, '?'))
